@@ -1,89 +1,48 @@
 export default async function handler(req, res) {
-  const key = String(process.env.FIRMS_MAP_KEY || "")
-    .trim()
-    .replace(/^["']|["']$/g, "")
-    .trim();
-
-  // Diagnosis MAP_KEY yang sedang digunakan Vercel
-  if (req.query?.check === "1") {
-    if (!key) {
-      return res.status(200).json({
-        keyTersimpan: false,
-        validDiNASA: false
-      });
-    }
-
-    try {
-      const statusUrl =
-        "https://firms.modaps.eosdis.nasa.gov" +
-        "/mapserver/mapkey_status/?MAP_KEY=" +
-        encodeURIComponent(key);
-
-      const result = await fetch(statusUrl, {
-        cache: "no-store",
-        signal: AbortSignal.timeout(15000)
-      });
-
-      const data = await result.json().catch(() => ({}));
-
-      return res.status(200).json({
-        keyTersimpan: true,
-        panjangKey: key.length,
-        validDiNASA:
-          result.ok &&
-          typeof data.transaction_limit === "number",
-        nasaStatus: result.status
-      });
-    } catch (error) {
-      return res.status(502).json({
-        error: "Pemeriksaan status NASA gagal"
-      });
-    }
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ error: "Method not allowed" });
   }
 
-  if (!key) {
-    return res.status(500).json({
-      error: "FIRMS_MAP_KEY belum diatur"
-    });
-  }
+  const key = String(process.env.FIRMS_MAP_KEY || "").trim().replace(/^["']|["']$/g, "").trim();
+  if (!key) return res.status(503).json({ error: "Konfigurasi NASA FIRMS belum tersedia di server." });
 
-  const url =
-    "https://firms.modaps.eosdis.nasa.gov" +
-    "/api/area/csv/" +
-    encodeURIComponent(key) +
-    "/VIIRS_SNPP_NRT/115.8,-0.1,119.0,1.9/1";
+  const source = "VIIRS_SNPP_NRT";
+  const area = "115.8,-0.1,119.0,1.9";
+  const days = 2;
+  const url = "https://firms.modaps.eosdis.nasa.gov/api/area/csv/" +
+    encodeURIComponent(key) + "/" + source + "/" + area + "/" + days;
 
   try {
     const response = await fetch(url, {
-      signal: AbortSignal.timeout(15000)
+      cache: "no-store",
+      signal: AbortSignal.timeout(20000),
+      headers: { Accept: "text/csv" }
     });
-
     if (!response.ok) {
-      return res.status(502).json({
-        error: "NASA menolak permintaan",
-        nasaStatus: response.status
-      });
+      console.error("[NASA FIRMS] Upstream HTTP", response.status);
+      return res.status(502).json({ error: "NASA FIRMS tidak menerima permintaan.", upstreamStatus: response.status });
     }
 
     const csv = await response.text();
+    const header = (csv.split(/\r?\n/, 1)[0] || "").replace(/^\uFEFF/, "").toLowerCase();
+    if (!header.includes("latitude") || !header.includes("longitude")) {
+      console.error("[NASA FIRMS] Upstream returned invalid CSV header");
+      return res.status(502).json({ error: "Respons NASA FIRMS bukan CSV deteksi yang valid." });
+    }
 
-    res.setHeader(
-      "Content-Type",
-      "text/csv; charset=utf-8"
-    );
-
-    res.setHeader(
-      "Cache-Control",
-      "s-maxage=900, stale-while-revalidate=600"
-    );
-
+    const fetchedAt = new Date().toISOString();
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("X-FIRMS-Source", source);
+    res.setHeader("X-FIRMS-Fetched-At", fetchedAt);
+    res.setHeader("Cache-Control", "s-maxage=300, stale-while-revalidate=120");
+    res.setHeader("X-Content-Type-Options", "nosniff");
     return res.status(200).send(csv);
   } catch (error) {
+    console.error("[NASA FIRMS] Upstream request failed:", error?.name || "Error");
     return res.status(502).json({
-      error: "Koneksi NASA gagal",
-      jenis: error?.name === "TimeoutError"
-        ? "TIMEOUT"
-        : "NETWORK_ERROR"
+      error: "Koneksi ke NASA FIRMS gagal.",
+      reason: error?.name === "TimeoutError" ? "TIMEOUT" : "NETWORK_ERROR"
     });
   }
 }
