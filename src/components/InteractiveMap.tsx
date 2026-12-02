@@ -704,7 +704,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       });
 
       const marker = L.marker([hs.lat, hs.lng], { icon: customIcon });
-      marker.bindTooltip(`Titik Panas: ${hs.locationName} (${hs.satellite})`);
+      marker.bindTooltip(`Anomali termal: ${hs.locationName} (${hs.satellite})`);
 
       marker.on('click', () => {
         setSelectedHotspot(hs);
@@ -1496,7 +1496,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
               <div className="flex items-center gap-2">
                 <span className="px-3 py-1 rounded-full text-xs font-black bg-rose-600 text-white flex items-center gap-1">
                   <Flame className="w-3.5 h-3.5" />
-                  <span>TITIK PANAS (HOTSPOT AKTIF)</span>
+                  <span>ANOMALI TERMAL SATELIT</span>
                 </span>
                 <span className="text-xs font-bold opacity-80">{selectedHotspot.satellite}</span>
               </div>
