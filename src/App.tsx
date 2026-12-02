@@ -35,7 +35,6 @@ import { ReportModal } from './components/ReportModal';
 import { FloatingContactWidget } from './components/FloatingContactWidget';
 import { Footer } from './components/Footer';
 import { getDailySynchronizedHotspots } from './utils/realtimeUpdate';
-import { formatFirmsSyncHeader } from './services/firmsService';
 
 export default function App() {
   // Accessibility state
@@ -48,7 +47,7 @@ export default function App() {
   });
 
   // Dynamic NASA FIRMS Sync Header State
-  const [syncStatus, setSyncStatus] = useState<string>(() => formatFirmsSyncHeader());
+  const [syncStatus, setSyncStatus] = useState<string>('Menunggu pemeriksaan data satelit');
 
   // App navigation & data state
   const [activeTab, setActiveTab] = useState<
