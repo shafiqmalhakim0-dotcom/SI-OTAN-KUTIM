@@ -75,11 +75,13 @@ export interface HotspotPin {
   lng: number;
   svgX: number;
   svgY: number;
-  confidence: number;
+  confidence: number | null;
+  confidenceLabel?: string;
+  frpMw?: number | null;
   satellite: 'VIIRS' | 'MODIS' | 'SNPP' | 'Laporan Warga' | string;
   detectedAt: string;
-  brightnessKelvin: number;
-  type: 'karhutla' | 'pembakaran_sampah';
+  brightnessKelvin: number | null;
+  type: 'hotspot' | 'karhutla' | 'pembakaran_sampah';
 }
 
 export interface WasteDepot {
