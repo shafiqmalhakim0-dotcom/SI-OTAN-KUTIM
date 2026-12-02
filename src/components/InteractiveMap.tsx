@@ -151,16 +151,25 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const KUTIM_CENTER: [number, number] = [0.85, 117.3];
   const KUTIM_DEFAULT_ZOOM = 8;
 
-  // Filtered districts based on search
-  const filteredDistricts = useMemo(() => {
-    if (!searchQuery.trim()) return districts;
-    const q = searchQuery.toLowerCase();
-    return districts.filter(
-      (d) =>
-        d.name.toLowerCase().includes(q) ||
-        d.nativeKutaiName.toLowerCase().includes(q)
+  // Keep every district visible; search results are used for selection, not to hide other boundaries.
+  const filteredDistricts = districts;
+  const matchingDistricts = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase('id-ID');
+    if (!q) return [];
+    return districts.filter((d) =>
+      d.name.toLocaleLowerCase('id-ID').includes(q) ||
+      d.nativeKutaiName.toLocaleLowerCase('id-ID').includes(q)
     );
   }, [districts, searchQuery]);
+
+  const selectSearchedDistrict = (district: DistrictData) => {
+    onSelectDistrict(district);
+    setSearchQuery(district.name);
+    setSelectedHotspot(null);
+    setSelectedTps(null);
+    setSelectedFireStation(null);
+    setSelectedReport(null);
+  };
 
   // Nearest Fire Station for active district
   const nearestFireStation = useMemo(() => {
@@ -284,11 +293,12 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
           : DISTRICT_COLORS[d.id] || '#3b82f6';
 
         const polygon = L.polygon(d.polygonCoords, {
-          color: isSelected ? '#ffffff' : color,
-          weight: isSelected ? 4 : 2,
-          opacity: 0.95,
+          color: isSelected ? '#facc15' : color,
+          weight: isSelected ? 5 : 2,
+          opacity: 1,
           fillColor: color,
-          fillOpacity: isSelected ? 0.65 : isDark ? 0.45 : 0.35,
+          fillOpacity: isSelected ? 0.18 : isDark ? 0.45 : 0.35,
+          dashArray: isSelected ? '8 5' : undefined,
         });
 
         // Tooltip on hover
@@ -747,13 +757,24 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     }
   }, [scrollZoomEnabled]);
 
-  // When selected district changes, gently pan
+  // Zoom to the full selected district boundary so its outline is easy to inspect.
   useEffect(() => {
-    if (!mapInstanceRef.current || !selectedDistrict) return;
-    mapInstanceRef.current.panTo([selectedDistrict.lat, selectedDistrict.lng], {
-      animate: true,
-      duration: 0.8,
-    });
+    const map = mapInstanceRef.current;
+    if (!map || !selectedDistrict) return;
+    const bounds = L.latLngBounds(selectedDistrict.polygonCoords);
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, {
+        padding: [48, 48],
+        maxZoom: 12,
+        animate: true,
+        duration: 0.8,
+      });
+    } else {
+      map.panTo([selectedDistrict.lat, selectedDistrict.lng], {
+        animate: true,
+        duration: 0.8,
+      });
+    }
   }, [selectedDistrict]);
 
   const handleLocateMe = () => {
@@ -1083,10 +1104,55 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari 18 kecamatan Kutim..."
+              onChange={(e) => {
+                const value = e.target.value;
+                setSearchQuery(value);
+                if (!value.trim()) {
+                  onSelectDistrict(null);
+                  return;
+                }
+                const normalized = value.trim().toLocaleLowerCase('id-ID');
+                const exactMatch = districts.find((d) =>
+                  d.name.toLocaleLowerCase('id-ID') === normalized ||
+                  d.nativeKutaiName.toLocaleLowerCase('id-ID') === normalized
+                );
+                if (exactMatch) selectSearchedDistrict(exactMatch);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && matchingDistricts.length > 0) {
+                  selectSearchedDistrict(matchingDistricts[0]);
+                }
+                if (e.key === 'Escape') setSearchQuery('');
+              }}
+              placeholder="Cari kecamatan Kutim..."
+              aria-label="Cari kecamatan di Kutai Timur"
+              aria-autocomplete="list"
               className="w-full pl-9 pr-3 py-1.5 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-medium focus:outline-emerald-500 shadow-xs"
             />
+            {searchQuery.trim() && matchingDistricts.length > 0 && (
+              <div className="absolute top-full left-0 right-0 mt-1 z-[1000] max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl">
+                {matchingDistricts.map((district) => (
+                  <button
+                    key={district.id}
+                    type="button"
+                    onClick={() => selectSearchedDistrict(district)}
+                    className={`w-full text-left px-3 py-2.5 text-xs hover:bg-emerald-50 dark:hover:bg-slate-800 transition-colors border-b last:border-b-0 border-slate-100 dark:border-slate-800 ${
+                      selectedDistrict?.id === district.id
+                        ? 'bg-emerald-50 dark:bg-slate-800 font-extrabold text-emerald-700 dark:text-emerald-300'
+                        : 'text-slate-700 dark:text-slate-200 font-semibold'
+                    }`}
+                  >
+                    Kecamatan {district.name}
+                    <span className="block text-[10px] opacity-65">Nama Kutai: {district.nativeKutaiName}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {searchQuery.trim() && matchingDistricts.length === 0 && (
+              <div className="absolute top-full left-0 right-0 mt-1 z-[1000] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl px-3 py-2 text-xs text-slate-500">
+                Kecamatan tidak ditemukan.
+              </div>
+            )}
           </div>
 
           {/* Zoom controls & Scroll Wheel Lock */}
