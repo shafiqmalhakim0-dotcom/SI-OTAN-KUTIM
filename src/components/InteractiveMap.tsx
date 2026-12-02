@@ -138,6 +138,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const [firmsMessage, setFirmsMessage] = useState<string>('');
   const [internalSyncStatus, setInternalSyncStatus] = useState<string>(() => formatFirmsSyncHeader());
   const [hasLoadedFirmsOnce, setHasLoadedFirmsOnce] = useState<boolean>(false);
+  const firmsFetchInFlightRef = useRef(false);
 
   const activeSyncStatus = externalSyncStatus || internalSyncStatus;
   const isHotspotLayerActive = activeLayer === 'all' || activeLayer === 'hotspots';
@@ -625,8 +626,8 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
   // Fungsi fetch asynchronous ke NASA FIRMS
   const loadFirmsHotspots = async (force = false) => {
-    if (isFetchingFirms) return;
-
+    if (firmsFetchInFlightRef.current) return;
+    firmsFetchInFlightRef.current = true;
     setIsFetchingFirms(true);
     try {
       console.log('[NASA FIRMS] Memulai pemanggilan asynchronous API NASA FIRMS Kutai Timur...');
@@ -642,6 +643,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       console.warn('[NASA FIRMS] Error saat pemrosesan data titik panas:', err?.message || err);
       setFirmsMessage('Sistem beralih ke mode data lapangan terverifikasi.');
     } finally {
+      firmsFetchInFlightRef.current = false;
       setIsFetchingFirms(false);
     }
   };
@@ -717,30 +719,23 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     });
   }, [isHotspotLayerActive, firmsHotspots, hotspots, selectedHotspot, districts]);
 
-  // 3. Otomatisasi Jadwal Update Jam 05:00 WITA:
-  // Logika pengecekan waktu lokal (WITA) untuk otomatisasi refetch setiap hari pukul 05:00 WITA
+  // Refresh berkala hanya saat peta aktif dan tab browser terlihat.
+  // Ini bukan cron server: browser yang ditutup tidak menjalankan sinkronisasi.
   useEffect(() => {
-    let lastRefetchedWitaDate = '';
-
-    const checkDaily0500Wita = () => {
-      const now = new Date();
-      const utc = now.getTime() + now.getTimezoneOffset() * 60000;
-      const wita = new Date(utc + 3600000 * 8);
-
-      const hour = wita.getHours();
-      const dateKey = `${wita.getFullYear()}-${wita.getMonth()}-${wita.getDate()}`;
-
-      // Trigger refetch otomatis saat waktu lokal WITA memasuki jam 5 pagi
-      if (hour === 5 && lastRefetchedWitaDate !== dateKey) {
-        lastRefetchedWitaDate = dateKey;
-        console.log('[NASA FIRMS] Memulai sinkronisasi otomatis harian pukul 05:00 WITA...');
-        loadFirmsHotspots(true);
-      }
+    if (!isHotspotLayerActive) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void loadFirmsHotspots(true);
     };
-
-    const intervalId = setInterval(checkDaily0500Wita, 30000); // Cek tiap 30 detik
-    return () => clearInterval(intervalId);
-  }, []);
+    const intervalId = window.setInterval(refresh, 15 * 60 * 1000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && hasLoadedFirmsOnce) refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isHotspotLayerActive, hasLoadedFirmsOnce]);
 
   // Handle scrollWheelZoom toggle safely
   useEffect(() => {
@@ -902,7 +897,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
               )}
             </div>
             <p className="text-[11px] opacity-85 mt-0.5 leading-snug">
-              <strong>{activeSyncStatus}</strong> &bull; Pembaruan otomatis harian pukul <strong>05:00 WITA</strong>
+              <strong>{activeSyncStatus}</strong> &bull; Pembaruan otomatis tiap 15 menit saat peta terbuka
             </p>
             {firmsMessage && (
               <div className="mt-1 text-[10px] py-0.5 px-2 rounded-md bg-emerald-100 dark:bg-slate-800 text-emerald-900 dark:text-emerald-300 font-medium inline-flex items-center gap-1">
@@ -1507,17 +1502,17 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
               </div>
               <h3 className="text-xl font-black">{selectedHotspot.locationName}</h3>
               <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                Terdeteksi: {selectedHotspot.detectedAt} · Keyakinan Satelit: {selectedHotspot.confidence}% · Suhu Termal: {selectedHotspot.brightnessKelvin} Kelvin
+                Waktu akuisisi: {selectedHotspot.detectedAt} · Confidence NASA: {selectedHotspot.confidenceLabel || (selectedHotspot.confidence === null ? 'Tidak tersedia' : selectedHotspot.confidence)} · Brightness: {selectedHotspot.brightnessKelvin === null ? 'Tidak tersedia' : selectedHotspot.brightnessKelvin + ' K'} · FRP: {selectedHotspot.frpMw == null ? 'Tidak tersedia' : selectedHotspot.frpMw + ' MW'}
               </p>
               <div className="p-3.5 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-xs space-y-1">
                 <span className="font-bold text-rose-800 dark:text-rose-300 block">
-                  Kategori: {selectedHotspot.type === 'karhutla' ? 'Kebakaran Hutan & Lahan' : 'Pembakaran Sampah Liar'}
+                  Kategori: {selectedHotspot.type === 'hotspot' ? 'Anomali termal satelit — perlu verifikasi lapangan' : selectedHotspot.type === 'karhutla' ? 'Kebakaran Hutan & Lahan (data non-NASA)' : 'Pembakaran Sampah Liar (data non-NASA)'}
                 </span>
                 <p className="opacity-80">
                   Koordinat: {selectedHotspot.lat.toFixed(4)}, {selectedHotspot.lng.toFixed(4)}
                 </p>
                 <div className="mt-2 text-[10px] text-slate-600 dark:text-slate-400">
-                  Sumber: SIPONGI Kementerian LHK & NASA FIRMS Resource Management System
+                  Sumber: NASA FIRMS. Deteksi satelit bukan konfirmasi kebakaran atau penyebabnya.
                 </div>
               </div>
             </div>
