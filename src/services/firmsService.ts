@@ -15,7 +15,7 @@ export interface FirmsFetchResult {
   message?: string;
 }
 
-export const KUTIM_FIRMS_BBOX = '115.8,-0.1,119.0,1.9';
+export const KUTIM_FIRMS_BBOX = '115.8,-0.1,119.0,1.9'; // Kutai Timur bounding box (west,south,east,north)
 
 export function formatFirmsSyncHeader(customDate: Date = new Date()): string {
   return 'Diperiksa: ' + new Intl.DateTimeFormat('id-ID', {
@@ -141,15 +141,18 @@ export async function fetchLiveFirmsHotspots(): Promise<FirmsFetchResult> {
     const csvText = await response.text();
     const hotspots = parseFirmsCsv(csvText);
     const fetchedAt = response.headers.get('x-firms-fetched-at');
-    const source = response.headers.get('x-firms-source') || 'VIIRS_SNPP_NRT';
+    const source = response.headers.get('x-firms-source') || 'VIIRS_NOAA20_NRT,VIIRS_NOAA21_NRT';
+    const partialSources = response.headers.get('x-firms-partial-sources') || '';
     return {
       hotspots, isLiveApi: true,
       syncTimestamp: fetchedAt ? formatFirmsSyncHeader(new Date(fetchedAt)) : syncTimestamp,
       sourceLabel: 'NASA FIRMS ' + source,
       count: hotspots.length,
-      message: hotspots.length
-        ? hotspots.length + ' anomali termal terdeteksi satelit; perlu verifikasi lapangan.'
-        : 'Koneksi NASA berhasil. Tidak ada rekaman deteksi pada cakupan dan rentang waktu yang diminta.',
+      message: partialSources
+        ? 'Feed NASA hanya terhubung sebagian (' + source + '). Feed gagal: ' + partialSources + '. Hasil dapat belum lengkap.'
+        : hotspots.length
+          ? hotspots.length + ' anomali termal terdeteksi dari NOAA-20/21; perlu verifikasi lapangan.'
+          : 'Koneksi NASA NOAA-20/21 berhasil. Tidak ada rekaman deteksi pada cakupan dan rentang waktu yang diminta.',
     };
   } catch (error) {
     console.error('NASA FIRMS:', error);
