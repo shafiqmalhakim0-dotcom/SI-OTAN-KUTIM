@@ -1,15 +1,10 @@
 /**
- * Layanan Integrasi Real-Time API NASA FIRMS (Fire Information for Resource Management System)
- * Mendukung satelit VIIRS (S-NPP, NOAA-20, NOAA-21) dan MODIS (Terra & Aqua).
- * 
- * Bounding Box Kabupaten Kutai Timur, Kalimantan Timur:
- * Min Longitude: 115.8, Min Latitude: -0.1
- * Max Longitude: 119.0, Max Latitude: 1.9
+ * NASA FIRMS Area API integration.
+ * NASA acquisition timestamps are UTC; the UI converts them to Asia/Makassar (WITA).
+ * Satellite detections are thermal anomalies and must not be interpreted as confirmed fires.
  */
-
 import { HotspotPin, DistrictData } from '../types';
-import { KUTIM_DISTRICTS, KUTIM_HOTSPOTS } from '../data/kutimData';
-import { getDailySynchronizedHotspots, getRealtimeSyncMeta } from '../utils/realtimeUpdate';
+import { KUTIM_DISTRICTS } from '../data/kutimData';
 
 export interface FirmsFetchResult {
   hotspots: HotspotPin[];
@@ -20,197 +15,147 @@ export interface FirmsFetchResult {
   message?: string;
 }
 
-// Bounding box Kutai Timur untuk query API NASA FIRMS [min_lon, min_lat, max_lon, max_lat]
 export const KUTIM_FIRMS_BBOX = '115.8,-0.1,119.0,1.9';
 
-/**
- * Format teks status sinkronisasi sesuai spesifikasi:
- * "SINKRONISASI TERAKHIR: [Tanggal Hari Ini], 05:00 WITA"
- */
-export function formatFirmsSyncHeader(customDate?: Date): string {
-  const now = customDate || new Date();
-  // Waktu WITA (UTC+8)
-  const utc = now.getTime() + now.getTimezoneOffset() * 60000;
-  const witaDate = new Date(utc + 3600000 * 8);
-
-  const options: Intl.DateTimeFormatOptions = {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  };
-
-  const formattedDate = witaDate.toLocaleDateString('id-ID', options);
-  return `SINKRONISASI TERAKHIR: ${formattedDate}, 05:00 WITA`;
+export function formatFirmsSyncHeader(customDate: Date = new Date()): string {
+  return 'Diperiksa: ' + new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Makassar', dateStyle: 'medium', timeStyle: 'short',
+  }).format(customDate) + ' WITA';
 }
 
-/**
- * Menemukan kecamatan terdekat berdasarkan koordinat lat/lng
- */
-function findNearestDistrict(lat: number, lng: number): DistrictData {
-  let nearest = KUTIM_DISTRICTS[0];
-  let minDistance = Number.MAX_VALUE;
-
-  for (const district of KUTIM_DISTRICTS) {
-    const dLat = district.lat - lat;
-    const dLng = district.lng - lng;
-    const dist = dLat * dLat + dLng * dLng;
-    if (dist < minDistance) {
-      minDistance = dist;
-      nearest = district;
-    }
+function pointInPolygon(lat: number, lng: number, polygon: Array<[number, number]>): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [yi, xi] = polygon[i];
+    const [yj, xj] = polygon[j];
+    const intersects = ((yi > lat) !== (yj > lat)) &&
+      (lng < ((xj - xi) * (lat - yi)) / ((yj - yi) || Number.EPSILON) + xi);
+    if (intersects) inside = !inside;
   }
-
-  return nearest;
+  return inside;
 }
 
-/**
- * Mengonversi nilai confidence dari NASA FIRMS (berupa string 'nominal', 'high', 'low' atau angka 0-100)
- */
-function normalizeConfidence(raw: string | undefined): number {
-  if (!raw) return 80;
-  const cleaned = raw.trim().toLowerCase();
-  if (cleaned === 'h' || cleaned === 'high') return 95;
-  if (cleaned === 'n' || cleaned === 'nominal') return 85;
-  if (cleaned === 'l' || cleaned === 'low') return 60;
-  const num = parseInt(cleaned, 10);
-  return isNaN(num) ? 80 : Math.min(100, Math.max(0, num));
+export function findDistrictForCoordinates(lat: number, lng: number): DistrictData | null {
+  return KUTIM_DISTRICTS.find((district) => pointInPolygon(lat, lng, district.polygonCoords)) || null;
 }
 
-/**
- * Parsing data CSV response dari NASA FIRMS
- */
+function parseCsvLine(line: string): string[] {
+  const values: string[] = [];
+  let value = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (char === '"' && line[i + 1] === '"' && quoted) { value += '"'; i++; }
+    else if (char === '"') quoted = !quoted;
+    else if (char === ',' && !quoted) { values.push(value.trim()); value = ''; }
+    else value += char;
+  }
+  values.push(value.trim());
+  return values;
+}
+
+function finiteValue(value?: string): number | null {
+  if (value === undefined || value.trim() === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function formatAcquisitionTime(date?: string, time?: string): string {
+  if (!date || !time || !/^\d{8}$/.test(date) || !/^\d{1,4}$/.test(time)) return 'Waktu akuisisi tidak tersedia';
+  const hhmm = time.padStart(4, '0');
+  const utc = new Date(Date.UTC(
+    Number(date.slice(0, 4)), Number(date.slice(4, 6)) - 1, Number(date.slice(6, 8)),
+    Number(hhmm.slice(0, 2)), Number(hhmm.slice(2, 4))
+  ));
+  if (Number.isNaN(utc.getTime())) return 'Waktu akuisisi tidak tersedia';
+  return new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Makassar', dateStyle: 'medium', timeStyle: 'short',
+  }).format(utc) + ' WITA';
+}
+
 export function parseFirmsCsv(csvText: string): HotspotPin[] {
-  const lines = csvText.trim().split('\n');
-  if (lines.length <= 1) return [];
+  const lines = csvText.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim());
+  if (!lines.length) throw new Error('Respons NASA FIRMS kosong.');
+  const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+  const index = (name: string) => headers.indexOf(name);
+  const latIndex = index('latitude');
+  const lngIndex = index('longitude');
+  if (latIndex < 0 || lngIndex < 0) throw new Error('CSV NASA FIRMS tidak memiliki kolom koordinat.');
 
-  const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
-  const latIndex = headers.indexOf('latitude');
-  const lngIndex = headers.indexOf('longitude');
-  const brightIndex = headers.findIndex((h) => h.includes('bright'));
-  const confIndex = headers.indexOf('confidence');
-  const satIndex = headers.indexOf('satellite');
-  const instIndex = headers.indexOf('instrument');
-  const timeIndex = headers.indexOf('acq_time');
-  const dateIndex = headers.indexOf('acq_date');
-  const frpIndex = headers.indexOf('frp');
+  const dateIndex = index('acq_date');
+  const timeIndex = index('acq_time');
+  const confIndex = index('confidence');
+  const satIndex = index('satellite');
+  const instrumentIndex = index('instrument');
+  const frpIndex = index('frp');
+  const brightnessIndex = ['bright_ti4', 'bright_ti5', 'brightness'].map(index).find((i) => i >= 0) ?? -1;
 
-  if (latIndex === -1 || lngIndex === -1) {
-    throw new Error('Format CSV NASA FIRMS tidak valid: kolom latitude/longitude tidak ditemukan.');
-  }
+  return lines.slice(1).flatMap((line, rowNumber) => {
+    const row = parseCsvLine(line);
+    const lat = finiteValue(row[latIndex]);
+    const lng = finiteValue(row[lngIndex]);
+    if (lat === null || lng === null || lat < -90 || lat > 90 || lng < -180 || lng > 180) return [];
 
-  const results: HotspotPin[] = [];
+    const district = findDistrictForCoordinates(lat, lng);
+    const rawConfidence = confIndex >= 0 ? (row[confIndex] || '').trim() : '';
+    const confidenceNumber = finiteValue(rawConfidence);
+    const confidenceLabel = rawConfidence
+      ? (confidenceNumber === null ? rawConfidence : 'nilai ' + confidenceNumber)
+      : 'Tidak tersedia';
+    const instrument = instrumentIndex >= 0 ? row[instrumentIndex] : '';
+    const satelliteCode = satIndex >= 0 ? row[satIndex] : '';
+    const source = instrument || satelliteCode || 'VIIRS';
+    const brightness = brightnessIndex >= 0 ? finiteValue(row[brightnessIndex]) : null;
+    const frp = frpIndex >= 0 ? finiteValue(row[frpIndex]) : null;
+    const acquiredAt = formatAcquisitionTime(
+      dateIndex >= 0 ? row[dateIndex] : undefined,
+      timeIndex >= 0 ? row[timeIndex] : undefined
+    );
 
-  for (let i = 1; i < lines.length; i++) {
-    const row = lines[i].split(',').map((val) => val.trim());
-    if (row.length <= latIndex || row.length <= lngIndex) continue;
-
-    const lat = parseFloat(row[latIndex]);
-    const lng = parseFloat(row[lngIndex]);
-    if (isNaN(lat) || isNaN(lng)) continue;
-
-    const nearestDistrict = findNearestDistrict(lat, lng);
-    const confidence = confIndex !== -1 ? normalizeConfidence(row[confIndex]) : 85;
-    const brightness = brightIndex !== -1 ? Math.round(parseFloat(row[brightIndex]) || 340) : 340;
-    const satelliteCode = satIndex !== -1 ? row[satIndex] : '';
-    const instrument = instIndex !== -1 ? row[instIndex] : 'VIIRS';
-    const acqTime = timeIndex !== -1 && row[timeIndex] ? row[timeIndex] : '0500';
-    const acqDate = dateIndex !== -1 && row[dateIndex] ? row[dateIndex] : '';
-    const frp = frpIndex !== -1 ? parseFloat(row[frpIndex]) || 12 : 12;
-
-    // Format jam pengambilan satelit ke format WITA (UTC+8)
-    const formattedHour = acqTime.length >= 4 
-      ? `${acqTime.slice(0, 2)}:${acqTime.slice(2, 4)} WITA`
-      : '05:00 WITA';
-
-    const satelliteLabel = instrument.toUpperCase().includes('MODIS')
-      ? 'MODIS'
-      : satelliteCode.includes('N')
-      ? 'SNPP'
-      : 'VIIRS';
-
-    // Perkiraan jenis titik api: jika dekat area pemukiman padat sangatta -> pembakaran sampah, jika di hutan/kebun -> karhutla
-    const isSettlement = nearestDistrict.id.includes('sangatta') && confidence < 90;
-
-    results.push({
-      id: `firms-live-${i}-${Date.now().toString().slice(-4)}`,
-      districtId: nearestDistrict.id,
-      districtName: nearestDistrict.name,
-      locationName: `Titik Pantau Satelit ${nearestDistrict.name} (${lat.toFixed(3)}, ${lng.toFixed(3)})`,
-      lat,
-      lng,
-      svgX: nearestDistrict.svgX,
-      svgY: nearestDistrict.svgY,
-      confidence,
-      satellite: `NASA FIRMS (${satelliteLabel})`,
-      detectedAt: `${formattedHour}${acqDate ? ` • ${acqDate}` : ''}`,
+    return [{
+      id: 'firms-' + (satelliteCode || source) + '-' + (row[dateIndex] || 'date') + '-' +
+        (row[timeIndex] || rowNumber) + '-' + lat + '-' + lng,
+      districtId: district?.id || 'unknown',
+      districtName: district?.name || 'Wilayah belum terpetakan',
+      locationName: 'Deteksi anomali termal (' + (district?.name || 'wilayah belum terpetakan') + ')',
+      lat, lng,
+      svgX: district?.svgX ?? 0,
+      svgY: district?.svgY ?? 0,
+      confidence: confidenceNumber,
+      confidenceLabel,
+      satellite: 'NASA FIRMS (' + source + ')',
+      detectedAt: acquiredAt,
       brightnessKelvin: brightness,
-      type: isSettlement ? 'pembakaran_sampah' : 'karhutla',
-    });
-  }
-
-  return results;
+      frpMw: frp,
+      type: 'hotspot' as const,
+    }];
+  });
 }
 
-/**
- * Panggil API NASA FIRMS secara asynchronous untuk area Kutai Timur
- * Menggunakan import.meta.env.VITE_FIRMS_API_KEY
- */
 export async function fetchLiveFirmsHotspots(): Promise<FirmsFetchResult> {
-  const waktu = new Intl.DateTimeFormat('id-ID', {
-    timeZone: 'Asia/Makassar',
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date());
-
-  const syncTimestamp = `Diperiksa: ${waktu} WITA`;
-
+  const syncTimestamp = formatFirmsSyncHeader();
   try {
-    // Mengambil data melalui backend Vercel
-    // API key NASA tetap tersimpan aman di server.
-    const response = await fetch('/api/firms', {
-      cache: 'no-store',
-    });
-
-    if (!response.ok) {
-      throw new Error(`API NASA gagal: HTTP ${response.status}`);
-    }
-
+    const response = await fetch('/api/firms', { cache: 'no-store' });
+    if (!response.ok) throw new Error('API NASA gagal: HTTP ' + response.status);
     const csvText = await response.text();
-
-    const header = csvText
-      .split(/\r?\n/)[0]
-      .toLowerCase();
-
-    if (
-      !header.includes('latitude') ||
-      !header.includes('longitude')
-    ) {
-      throw new Error('Format data NASA FIRMS tidak valid');
-    }
-
-    const parsedHotspots = parseFirmsCsv(csvText);
-
+    const hotspots = parseFirmsCsv(csvText);
+    const fetchedAt = response.headers.get('x-firms-fetched-at');
+    const source = response.headers.get('x-firms-source') || 'VIIRS_SNPP_NRT';
     return {
-      hotspots: parsedHotspots,
-      isLiveApi: true,
-      syncTimestamp,
-      sourceLabel: 'NASA FIRMS VIIRS S-NPP NRT',
-      count: parsedHotspots.length,
-      message: parsedHotspots.length > 0
-        ? `${parsedHotspots.length} titik panas terdeteksi satelit.`
-        : 'NASA terhubung. Tidak ada hotspot terdeteksi pada periode yang diminta.',
+      hotspots, isLiveApi: true,
+      syncTimestamp: fetchedAt ? formatFirmsSyncHeader(new Date(fetchedAt)) : syncTimestamp,
+      sourceLabel: 'NASA FIRMS ' + source,
+      count: hotspots.length,
+      message: hotspots.length
+        ? hotspots.length + ' anomali termal terdeteksi satelit; perlu verifikasi lapangan.'
+        : 'Koneksi NASA berhasil. Tidak ada rekaman deteksi pada cakupan dan rentang waktu yang diminta.',
     };
-
   } catch (error) {
     console.error('NASA FIRMS:', error);
-
     return {
-      hotspots: [],
-      isLiveApi: false,
-      syncTimestamp,
-      sourceLabel: 'NASA FIRMS tidak tersedia',
-      count: 0,
-      message: 'Data satelit tidak dapat diambil. Periksa koneksi API.',
+      hotspots: [], isLiveApi: false, syncTimestamp,
+      sourceLabel: 'NASA FIRMS tidak tersedia', count: 0,
+      message: 'Data satelit gagal diperbarui. Data sebelumnya tidak boleh dianggap sebagai hasil sinkronisasi terbaru.',
     };
   }
 }
