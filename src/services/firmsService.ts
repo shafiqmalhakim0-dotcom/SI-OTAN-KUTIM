@@ -154,7 +154,7 @@ export async function fetchLiveFirmsHotspots(): Promise<FirmsFetchResult> {
   } catch (error) {
     console.error('NASA FIRMS:', error);
     return {
-      hotspots: [], isLiveApi: false, syncTimestamp,
+      hotspots: [], isLiveApi: false, syncTimestamp: 'Gagal diperiksa: ' + syncTimestamp,
       sourceLabel: 'NASA FIRMS tidak tersedia', count: 0,
       message: 'Data satelit gagal diperbarui. Data sebelumnya tidak boleh dianggap sebagai hasil sinkronisasi terbaru.',
     };
