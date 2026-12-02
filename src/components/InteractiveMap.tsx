@@ -1615,15 +1615,18 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
                     </div>
                     <p className="text-slate-600 dark:text-slate-300">{assessment.guidance}</p>
                     <div className="border-t border-slate-200 dark:border-slate-700 pt-2 space-y-1.5">
-                      <div className="font-bold">Penilaian kedekatan lokasi</div>
-                      <div className="flex justify-between gap-3"><span>Pemukiman</span><strong>Belum dapat dihitung</strong></div>
-                      <div className="flex justify-between gap-3"><span>Kawasan hutan</span><strong>Belum dapat dihitung</strong></div>
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400">Data batas/poligon pemukiman dan tutupan hutan belum terhubung. Aplikasi tidak mengarang jarak atau tingkat bahaya lokasi.</p>
+                      <div className="font-bold">Penilaian awal potensi bahaya</div>
+                      <div className="flex justify-between gap-3"><span>Status bahaya aktual</span><strong className="text-amber-700 dark:text-amber-300">Belum dapat dipastikan</strong></div>
+                      <div className="flex justify-between gap-3"><span>Prioritas pemeriksaan</span><strong>{assessment.label === 'Tinggi' ? 'Tinggi' : assessment.label === 'Sedang' ? 'Sedang' : assessment.label === 'Rendah' ? 'Pemantauan ulang' : 'Perlu data tambahan'}</strong></div>
+                      <div className="font-bold pt-1">Faktor lokasi</div>
+                      <div className="flex justify-between gap-3"><span>Kedekatan permukiman</span><strong>Belum diketahui</strong></div>
+                      <div className="flex justify-between gap-3"><span>Kedekatan kawasan hutan</span><strong>Belum diketahui</strong></div>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400">Prioritas pemeriksaan hanya panduan awal berdasarkan confidence deteksi satelit, bukan pengukuran tingkat bahaya kebakaran. Data spasial permukiman dan tutupan hutan belum terhubung.</p>
                     </div>
-                    <div className="border-t border-slate-200 dark:border-slate-700 pt-2">
-                      <div className="font-bold">Tindak lanjut</div>
-                      <p className="text-slate-600 dark:text-slate-300">{assessment.label === 'Tinggi' ? 'Prioritaskan verifikasi lapangan karena keyakinan deteksi tinggi.' : assessment.label === 'Sedang' ? 'Lakukan pemantauan dan cocokkan dengan laporan lapangan.' : assessment.label === 'Rendah' ? 'Periksa ulang dengan sumber lain sebelum menentukan tindak lanjut.' : 'Perlu data confidence dan pemeriksaan dari sumber lain.'}</p>
-                      <p className="mt-1 font-bold text-amber-700 dark:text-amber-300">Tingkat bahaya belum ditetapkan.</p>
+                    <div className="border-t border-slate-200 dark:border-slate-700 pt-2 space-y-1">
+                      <div className="font-bold">Tindak lanjut dan catatan penting</div>
+                      <p className="text-slate-600 dark:text-slate-300">{assessment.label === 'Tinggi' ? 'Utamakan pemeriksaan lapangan dan cocokkan dengan laporan petugas.' : assessment.label === 'Sedang' ? 'Pantau perkembangan dan cocokkan dengan laporan lapangan.' : assessment.label === 'Rendah' ? 'Tinjau ulang menggunakan sumber informasi lain.' : 'Kumpulkan data tambahan dan lakukan pemeriksaan lapangan.'}</p>
+                      <p className="font-bold text-amber-700 dark:text-amber-300">Titik panas (hotspot) bukan berarti pasti terjadi kebakaran. Diperlukan pemeriksaan lapangan lebih lanjut untuk memastikan kondisi sebenarnya.</p>
                     </div>
                   </div>
                 );
