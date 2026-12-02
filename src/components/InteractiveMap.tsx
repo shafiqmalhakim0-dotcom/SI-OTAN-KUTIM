@@ -144,6 +144,14 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const [mapType, setMapType] = useState<'osm' | 'topo' | 'satellite'>('osm');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedHotspot, setSelectedHotspot] = useState<HotspotPin | null>(null);
+  const [hotspotLocation, setHotspotLocation] = useState<{
+    street: string; neighborhood: string; district: string; regency: string; fullAddress: string;
+  } | null>(null);
+  const [isResolvingHotspotLocation, setIsResolvingHotspotLocation] = useState(false);
+  const [hotspotLocationError, setHotspotLocationError] = useState('');
+  const hotspotLocationCacheRef = useRef<Map<string, {
+    street: string; neighborhood: string; district: string; regency: string; fullAddress: string;
+  }>>(new Map());
   const [selectedTps, setSelectedTps] = useState<WasteDepot | null>(null);
   const [selectedFireStation, setSelectedFireStation] = useState<FireStation | null>(null);
   const [selectedReport, setSelectedReport] = useState<CitizenReport | null>(null);
@@ -163,6 +171,68 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const firmsFetchInFlightRef = useRef(false);
 
   const activeSyncStatus = externalSyncStatus || internalSyncStatus;
+  // Reverse-geocode only the selected public satellite coordinate; cache results per coordinate.
+  // The district polygon remains the authoritative fallback when street-level map data is absent.
+  useEffect(() => {
+    if (!selectedHotspot) {
+      setHotspotLocation(null);
+      setHotspotLocationError('');
+      setIsResolvingHotspotLocation(false);
+      return;
+    }
+
+    const cacheKey = selectedHotspot.lat.toFixed(5) + ',' + selectedHotspot.lng.toFixed(5);
+    const cached = hotspotLocationCacheRef.current.get(cacheKey);
+    if (cached) {
+      setHotspotLocation(cached);
+      setHotspotLocationError('');
+      setIsResolvingHotspotLocation(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setHotspotLocation(null);
+    setHotspotLocationError('');
+    setIsResolvingHotspotLocation(true);
+
+    const resolveLocation = async () => {
+      try {
+        const params = new URLSearchParams({
+          location: selectedHotspot.lng + ',' + selectedHotspot.lat,
+          f: 'json',
+          langCode: 'id',
+        });
+        const response = await fetch(
+          'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?' + params.toString(),
+          { signal: controller.signal, headers: { Accept: 'application/json' } }
+        );
+        if (!response.ok) throw new Error('Layanan alamat tidak merespons.');
+        const result = await response.json();
+        const address = result?.address || {};
+        const resolved = {
+          street: address.Street || address.Address || '',
+          neighborhood: address.Neighborhood || address.Subdistrict || address.Village || '',
+          district: address.District || selectedHotspot.districtName || '',
+          regency: address.Subregion || address.City || 'Kabupaten Kutai Timur',
+          fullAddress: address.Match_addr || address.LongLabel || '',
+        };
+        if (!resolved.street && !resolved.neighborhood && !resolved.fullAddress) {
+          throw new Error('Nama jalan atau lingkungan belum tersedia pada peta.');
+        }
+        hotspotLocationCacheRef.current.set(cacheKey, resolved);
+        setHotspotLocation(resolved);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setHotspotLocationError(error instanceof Error ? error.message : 'Lokasi rinci tidak dapat dimuat.');
+      } finally {
+        if (!controller.signal.aborted) setIsResolvingHotspotLocation(false);
+      }
+    };
+
+    void resolveLocation();
+    return () => controller.abort();
+  }, [selectedHotspot]);
+
   const isHotspotLayerActive = activeLayer === 'all' || activeLayer === 'hotspots';
 
   const t = translations[settings.language] || translations.id;
@@ -1290,7 +1360,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
               : 'bg-white text-slate-900 border-slate-200 shadow-sm'
           }`}
         >
-          {selectedDistrict ? (
+          {selectedDistrict && !selectedHotspot ? (
             <div className="space-y-4">
               {/* Header with dialect & badge */}
               <div>
@@ -1638,6 +1708,34 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
                 <p className="opacity-80">
                   Koordinat: {selectedHotspot.lat.toFixed(4)}, {selectedHotspot.lng.toFixed(4)}
                 </p>
+                <div className="mt-2 pt-2 border-t border-rose-500/20 space-y-1.5">
+                  <div className="font-bold text-slate-800 dark:text-slate-200">Perkiraan lokasi titik</div>
+                  {isResolvingHotspotLocation ? (
+                    <p className="text-slate-600 dark:text-slate-300">Sedang mencari nama jalan dan lingkungan terdekat…</p>
+                  ) : hotspotLocation ? (
+                    <>
+                      {hotspotLocation.street && <p><strong>Jalan/alamat:</strong> {hotspotLocation.street}</p>}
+                      {hotspotLocation.neighborhood && <p><strong>Kelurahan/desa/lingkungan:</strong> {hotspotLocation.neighborhood}</p>}
+                      <p><strong>Kecamatan:</strong> {selectedHotspot.districtName || hotspotLocation.district || 'Belum terpetakan'}</p>
+                      <p><strong>Kabupaten:</strong> {hotspotLocation.regency || 'Kutai Timur'}</p>
+                      {hotspotLocation.fullAddress && <p className="text-[10px] opacity-80">{hotspotLocation.fullAddress}</p>}
+                    </>
+                  ) : (
+                    <>
+                      <p><strong>Kecamatan:</strong> {selectedHotspot.districtName || 'Belum terpetakan'}</p>
+                      <p className="text-slate-600 dark:text-slate-300">{hotspotLocationError || 'Nama jalan dan lingkungan belum tersedia pada peta.'}</p>
+                    </>
+                  )}
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400">Nama jalan/lingkungan merupakan hasil pencocokan peta terdekat dari koordinat satelit, bukan alamat rumah atau titik persil yang terverifikasi. Periksa kembali di lapangan.</p>
+                </div>
+                <a
+                  href={`https://www.google.com/maps?q=${selectedHotspot.lat},${selectedHotspot.lng}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:underline"
+                >
+                  <MapPin className="w-3 h-3" /> Buka koordinat di peta
+                </a>
                 <div className="mt-2 text-[10px] text-slate-600 dark:text-slate-400">
                   Sumber: NASA FIRMS. Deteksi satelit bukan konfirmasi kebakaran atau penyebabnya.
                 </div>
