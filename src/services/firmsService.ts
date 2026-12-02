@@ -61,10 +61,11 @@ function finiteValue(value?: string): number | null {
 }
 
 function formatAcquisitionTime(date?: string, time?: string): string {
-  if (!date || !time || !/^\d{8}$/.test(date) || !/^\d{1,4}$/.test(time)) return 'Waktu akuisisi tidak tersedia';
+  const dateDigits = (date || '').replace(/-/g, '');
+  if (!dateDigits || !/^\d{8}$/.test(dateDigits) || !time || !/^\d{1,4}$/.test(time)) return 'Waktu akuisisi tidak tersedia';
   const hhmm = time.padStart(4, '0');
   const utc = new Date(Date.UTC(
-    Number(date.slice(0, 4)), Number(date.slice(4, 6)) - 1, Number(date.slice(6, 8)),
+    Number(dateDigits.slice(0, 4)), Number(dateDigits.slice(4, 6)) - 1, Number(dateDigits.slice(6, 8)),
     Number(hhmm.slice(0, 2)), Number(hhmm.slice(2, 4))
   ));
   if (Number.isNaN(utc.getTime())) return 'Waktu akuisisi tidak tersedia';
