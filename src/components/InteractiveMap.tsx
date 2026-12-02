@@ -75,6 +75,28 @@ interface InteractiveMapProps {
 
 type LayerType = 'all' | 'zones' | 'hotspots' | 'damkar' | 'bank_sampah' | 'tps' | 'reports';
 
+type HotspotConfidence = 'high' | 'medium' | 'low' | 'unavailable';
+
+function assessHotspotConfidence(hotspot: HotspotPin): HotspotConfidence {
+  const raw = (hotspot.confidenceLabel || '').trim().toLowerCase();
+  if (/\b(high|tinggi)\b/.test(raw) || raw === 'h') return 'high';
+  if (/\b(nominal|medium|sedang)\b/.test(raw) || raw === 'n') return 'medium';
+  if (/\b(low|rendah)\b/.test(raw) || raw === 'l') return 'low';
+  if (hotspot.confidence === null || !Number.isFinite(hotspot.confidence)) return 'unavailable';
+  if (hotspot.confidence >= 80) return 'high';
+  if (hotspot.confidence >= 30) return 'medium';
+  return 'low';
+}
+
+function confidencePresentation(level: HotspotConfidence) {
+  switch (level) {
+    case 'high': return { label: 'Tinggi', color: '#dc2626', guidance: 'Keyakinan deteksi satelit tinggi; prioritaskan verifikasi lapangan.' };
+    case 'medium': return { label: 'Sedang', color: '#d97706', guidance: 'Perlu pemantauan dan pemeriksaan dengan sumber informasi lain.' };
+    case 'low': return { label: 'Rendah', color: '#64748b', guidance: 'Keyakinan deteksi rendah; tinjau bersama data dan kondisi lapangan.' };
+    default: return { label: 'Tidak tersedia', color: '#64748b', guidance: 'Nilai confidence tidak tersedia pada rekaman ini.' };
+  }
+}
+
 // District natural colors matching administrative map
 const DISTRICT_COLORS: Record<string, string> = {
   sangatta_utara: '#ef4444',
@@ -686,17 +708,18 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
     listToRender.forEach((hs) => {
       const isSelected = selectedHotspot?.id === hs.id;
+      const confidence = confidencePresentation(assessHotspotConfidence(hs));
       const iconHtml = `
         <div style="
           width: ${isSelected ? '32px' : '26px'};
           height: ${isSelected ? '32px' : '26px'};
-          background-color: #ef4444;
+          background-color: ${confidence.color};
           border: 2px solid #ffffff;
           border-radius: 50%;
           display: flex;
           align-items: center;
           justify-content: center;
-          box-shadow: 0 4px 10px rgba(239, 68, 68, 0.6);
+          box-shadow: 0 4px 10px ${confidence.color}88;
           transform: translate(-50%, -50%);
           transition: all 0.2s;
           cursor: pointer;
@@ -714,7 +737,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       });
 
       const marker = L.marker([hs.lat, hs.lng], { icon: customIcon });
-      marker.bindTooltip(`Anomali termal: ${hs.locationName} (${hs.satellite})`);
+      marker.bindTooltip(`Anomali termal: ${hs.locationName} · Confidence: ${confidence.label} · ${hs.satellite}`);
 
       marker.on('click', () => {
         setSelectedHotspot(hs);
@@ -1240,6 +1263,16 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
             style={{ width: '100%', height: '100%', minHeight: '620px' }}
           />
 
+          {/* Confidence legend: marker colors describe detection confidence, not fire severity */}
+          <div className="absolute bottom-3 left-3 z-20 max-w-[230px] bg-slate-950/90 backdrop-blur-md px-3 py-2 rounded-xl border border-white/20 text-white text-[10px] space-y-1.5">
+            <div className="font-black tracking-wide">CONFIDENCE DETEKSI (BUKAN TINGKAT BAHAYA)</div>
+            <div className="flex flex-wrap gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-full bg-red-600" /> Tinggi</span>
+              <span className="inline-flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-full bg-amber-600" /> Sedang</span>
+              <span className="inline-flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-full bg-slate-500" /> Rendah / tidak ada</span>
+            </div>
+          </div>
+
           {/* Bottom Official Data Source Attribution on Map */}
           <div className="absolute bottom-3 right-3 z-20 bg-slate-950/85 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/20 text-white text-[10px] font-medium flex items-center gap-1.5">
             <FileCheck2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -1570,6 +1603,34 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
               <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
                 Waktu akuisisi: {selectedHotspot.detectedAt} · Confidence NASA: {selectedHotspot.confidenceLabel || (selectedHotspot.confidence === null ? 'Tidak tersedia' : selectedHotspot.confidence)} · Brightness: {selectedHotspot.brightnessKelvin === null ? 'Tidak tersedia' : selectedHotspot.brightnessKelvin + ' K'} · FRP: {selectedHotspot.frpMw == null ? 'Tidak tersedia' : selectedHotspot.frpMw + ' MW'}
               </p>
+              {(() => {
+                const assessment = confidencePresentation(assessHotspotConfidence(selectedHotspot));
+                return (
+                  <div className="p-3.5 rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-xs space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-black uppercase tracking-wide">Confidence deteksi satelit</span>
+                      <span className="px-2.5 py-1 rounded-full font-black text-white" style={{ backgroundColor: assessment.color }}>
+                        {assessment.label}{selectedHotspot.confidence !== null ? ` · ${selectedHotspot.confidence}%` : ''}
+                      </span>
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-300">{assessment.guidance}</p>
+                    <div className="border-t border-slate-200 dark:border-slate-700 pt-2 space-y-1.5">
+                      <div className="font-bold">Penilaian awal potensi bahaya</div>
+                      <div className="flex justify-between gap-3"><span>Status bahaya aktual</span><strong className="text-amber-700 dark:text-amber-300">Belum dapat dipastikan</strong></div>
+                      <div className="flex justify-between gap-3"><span>Prioritas pemeriksaan</span><strong>{assessment.label === 'Tinggi' ? 'Tinggi' : assessment.label === 'Sedang' ? 'Sedang' : assessment.label === 'Rendah' ? 'Pemantauan ulang' : 'Perlu data tambahan'}</strong></div>
+                      <div className="font-bold pt-1">Faktor lokasi</div>
+                      <div className="flex justify-between gap-3"><span>Kedekatan permukiman</span><strong>Belum diketahui</strong></div>
+                      <div className="flex justify-between gap-3"><span>Kedekatan kawasan hutan</span><strong>Belum diketahui</strong></div>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400">Prioritas pemeriksaan hanya panduan awal berdasarkan confidence deteksi satelit, bukan pengukuran tingkat bahaya kebakaran. Data spasial permukiman dan tutupan hutan belum terhubung.</p>
+                    </div>
+                    <div className="border-t border-slate-200 dark:border-slate-700 pt-2 space-y-1">
+                      <div className="font-bold">Tindak lanjut dan catatan penting</div>
+                      <p className="text-slate-600 dark:text-slate-300">{assessment.label === 'Tinggi' ? 'Utamakan pemeriksaan lapangan dan cocokkan dengan laporan petugas.' : assessment.label === 'Sedang' ? 'Pantau perkembangan dan cocokkan dengan laporan lapangan.' : assessment.label === 'Rendah' ? 'Tinjau ulang menggunakan sumber informasi lain.' : 'Kumpulkan data tambahan dan lakukan pemeriksaan lapangan.'}</p>
+                      <p className="font-bold text-amber-700 dark:text-amber-300">Titik panas (hotspot) bukan berarti pasti terjadi kebakaran. Diperlukan pemeriksaan lapangan lebih lanjut untuk memastikan kondisi sebenarnya.</p>
+                    </div>
+                  </div>
+                );
+              })()}
               <div className="p-3.5 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-xs space-y-1">
                 <span className="font-bold text-rose-800 dark:text-rose-300 block">
                   Kategori: {selectedHotspot.type === 'hotspot' ? 'Anomali termal satelit — perlu verifikasi lapangan' : selectedHotspot.type === 'karhutla' ? 'Kebakaran Hutan & Lahan (data non-NASA)' : 'Pembakaran Sampah Liar (data non-NASA)'}
