@@ -56,7 +56,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { getRealtimeSyncMeta } from '../utils/realtimeUpdate';
-import { fetchLiveFirmsHotspots, formatFirmsSyncHeader } from '../services/firmsService';
+import { fetchLiveFirmsHotspots } from '../services/firmsService';
 
 interface InteractiveMapProps {
   districts: DistrictData[];
@@ -136,7 +136,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const [isFetchingFirms, setIsFetchingFirms] = useState<boolean>(false);
   const [isLiveApiSource, setIsLiveApiSource] = useState<boolean>(false);
   const [firmsMessage, setFirmsMessage] = useState<string>('');
-  const [internalSyncStatus, setInternalSyncStatus] = useState<string>(() => formatFirmsSyncHeader());
+  const [internalSyncStatus, setInternalSyncStatus] = useState<string>('Menunggu pemeriksaan data satelit');
   const [hasLoadedFirmsOnce, setHasLoadedFirmsOnce] = useState<boolean>(false);
   const firmsFetchInFlightRef = useRef(false);
 
